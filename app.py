@@ -1,4 +1,3 @@
-
 import os
 import json
 import time
@@ -10,10 +9,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 API_URL = "https://generativelanguage.googleapis.com/v1beta"
 MODEL = "gemini-2.5-flash-lite"
+VERSION = "0.9"
 
 request_times = []
 
+
 class DuetHandler(BaseHTTPRequestHandler):
+
     def send_json(self, data, status=200):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -22,11 +24,40 @@ class DuetHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
+    def gemini_error(self, error):
+        try:
+            details = error.read().decode(
+                "utf-8", errors="replace"
+            )
+            if API_KEY:
+                details = details.replace(
+                    API_KEY, "[REDACTED]"
+                )
+        except Exception:
+            details = "No error details available."
+
+        print(
+            f"Duet {VERSION} | Gemini HTTP {error.code} "
+            f"| Model: {MODEL} | Details: {details}",
+            flush=True
+        )
+
+        self.send_json({
+            "app": "Duet",
+            "version": VERSION,
+            "status": "error",
+            "message": "Gemini request failed.",
+            "code": error.code,
+            "model": MODEL
+        }, 429 if error.code == 429 else 502)
+
     def do_GET(self):
         parsed = urlparse(self.path)
 
         if parsed.path == "/guess":
-            hint = parse_qs(parsed.query).get("hint", [""])[0].strip()
+            hint = parse_qs(parsed.query).get(
+                "hint", [""]
+            )[0].strip()
 
             if not hint or len(hint) > 500:
                 self.send_json({
@@ -96,6 +127,11 @@ class DuetHandler(BaseHTTPRequestHandler):
 
                 request_times.append(now)
 
+                print(
+                    f"Duet {VERSION} | Requesting {MODEL}",
+                    flush=True
+                )
+
                 with urllib.request.urlopen(
                     request, timeout=30
                 ) as response:
@@ -116,19 +152,19 @@ class DuetHandler(BaseHTTPRequestHandler):
 
                 self.send_json({
                     "app": "Duet",
-                    "version": "0.8",
+                    "version": VERSION,
                     "status": "success" if answer else "unavailable",
                     "guess": answer or "No guess was returned."
                 })
 
             except urllib.error.HTTPError as error:
-                self.send_json({
-                    "status": "error",
-                    "message": "Gemini request failed.",
-                    "code": error.code
-                }, 429 if error.code == 429 else 502)
+                self.gemini_error(error)
 
-            except Exception:
+            except Exception as error:
+                print(
+                    f"Duet connection error: {type(error).__name__}",
+                    flush=True
+                )
                 self.send_json({
                     "status": "error",
                     "message": "Gemini connection unavailable."
@@ -137,6 +173,14 @@ class DuetHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/models":
+
+            if not API_KEY:
+                self.send_json({
+                    "status": "error",
+                    "message": "Gemini API key is missing."
+                }, 503)
+                return
+
             try:
                 request = urllib.request.Request(
                     API_URL + "/models?pageSize=100",
@@ -158,12 +202,19 @@ class DuetHandler(BaseHTTPRequestHandler):
 
                 self.send_json({
                     "app": "Duet",
-                    "version": "0.8",
+                    "version": VERSION,
                     "status": "connected",
                     "models": models
                 })
 
-            except Exception:
+            except urllib.error.HTTPError as error:
+                self.gemini_error(error)
+
+            except Exception as error:
+                print(
+                    f"Model list error: {type(error).__name__}",
+                    flush=True
+                )
                 self.send_json({
                     "status": "error",
                     "message": "Model list unavailable."
@@ -173,12 +224,23 @@ class DuetHandler(BaseHTTPRequestHandler):
 
         self.send_json({
             "app": "Duet",
-            "version": "0.8",
+            "version": VERSION,
             "status": "online",
             "message": "Duet backend is ready!",
             "model": MODEL
         })
 
+
 port = int(os.environ.get("PORT", 10000))
-server = HTTPServer(("0.0.0.0", port), DuetHandler)
+
+server = HTTPServer(
+    ("0.0.0.0", port),
+    DuetHandler
+)
+
+print(
+    f"Duet {VERSION} started on port {port}",
+    flush=True
+)
+
 server.serve_forever()
