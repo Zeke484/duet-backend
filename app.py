@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 API_URL = "https://generativelanguage.googleapis.com/v1beta"
-MODEL = "gemini-2.5-flash-lite"
+MODEL = "gemini-3.5-flash-lite"
 request_times = []
 
 class DuetHandler(BaseHTTPRequestHandler):
